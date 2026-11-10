@@ -3,7 +3,7 @@
 
 """Exercise real action reporting without connecting to robot hardware."""
 
-from types import SimpleNamespace
+import json
 from unittest.mock import Mock
 
 import gymnasium as gym
@@ -17,6 +17,7 @@ from rlinf.envs.realworld.common.wrappers.dexhand_intervention import (
 from rlinf.envs.realworld.common.wrappers.relative_frame import RelativeFrame
 from rlinf.envs.realworld.franka.end_effectors.base import EndEffectorType
 from rlinf.envs.realworld.franka.franka_env import FrankaEnv, FrankaRobotConfig
+from rlinf.envs.realworld.franka.franka_robot_state import FrankaRobotState
 from rlinf.envs.realworld.franka.utils import construct_adjoint_matrix
 
 
@@ -24,14 +25,16 @@ from rlinf.envs.realworld.franka.utils import construct_adjoint_matrix
     "hand_type,hand_dim",
     [(EndEffectorType.RUIYAN_HAND, 6), (EndEffectorType.WUJI_HAND, 20)],
 )
+@pytest.mark.parametrize("trace_enabled", [False, True])
 @pytest.mark.parametrize("intervening", [False, True])
 def test_policy_reports_limited_commands_in_relative_frame(
-    hand_type: EndEffectorType, hand_dim: int, intervening: bool
+    hand_type: EndEffectorType, hand_dim: int, intervening: bool, trace_enabled: bool
 ) -> None:
     env = object.__new__(FrankaEnv)
     env._hand_spec = None if hand_dim == 6 else object()
     env.config = FrankaRobotConfig(
         is_dummy=False,
+        log_pose_tracking=trace_enabled,
         end_effector_type=hand_type.value,
         step_frequency=100000.0,
         action_scale=[0.07, 0.5, 1.0],
@@ -45,7 +48,7 @@ def test_policy_reports_limited_commands_in_relative_frame(
         {"state": gym.spaces.Dict({"tcp_pose": gym.spaces.Box(-np.inf, np.inf, (7,))})}
     )
     pose = np.r_[np.zeros(3), Rotation.from_euler("z", 0.7).as_quat()]
-    env._franka_state = SimpleNamespace(
+    env._franka_state = FrankaRobotState(
         tcp_pose=pose.copy(),
         hand_position=np.full(hand_dim, 0.2),
     )
@@ -94,6 +97,15 @@ def test_policy_reports_limited_commands_in_relative_frame(
         np.testing.assert_allclose(info["intervene_action"], expected, atol=1e-7)
     np.testing.assert_array_equal(action, np.full(6 + hand_dim, 0.8))
     env._controller.get_state.assert_called_once_with()
+    assert ("robot_pose_trace" in info) == trace_enabled
+    if trace_enabled:
+        trace = json.loads(info["robot_pose_trace"])
+        assert trace["frame"] == "robot_base"
+        np.testing.assert_allclose(trace["state_before"]["tcp_pose"], pose)
+        np.testing.assert_allclose(trace["state_after"]["tcp_pose"], pose)
+        np.testing.assert_allclose(trace["sent_pose"], safe, atol=1e-7)
+        assert not np.allclose(trace["requested_pose"], trace["sent_pose"])
+        assert trace["feedback_elapsed_s"] >= trace["command_start_elapsed_s"]
 
 
 @pytest.mark.parametrize("hand_dim", [6, 20])

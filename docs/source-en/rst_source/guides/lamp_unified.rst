@@ -766,6 +766,21 @@ settled replay of the recorded opposition endpoints produces bend commands of
 ``0–0.09``. These are replayed command values, not measured robot motion.
 The direct six-signal algorithm does not compensate for this coupling.
 
+Residual actor and critic LayerNorm
+----------------------------------
+
+The residual actor and both Q heads use three 256-wide hidden layers with
+``Linear -> LayerNorm -> ReLU`` blocks, matching native RLPD's normalization
+placement while retaining LAMP's ReLU activation. Gaussian mean and log-standard-deviation
+heads and scalar Q output layers remain linear. During actor updates,
+Q LayerNorm parameters are detached together with Q linear parameters while
+action gradients are preserved.
+
+Adding LayerNorm changes residual actor/Q parameter names and adds trainable
+parameters. RL checkpoints created without these layers cannot be resumed or
+loaded directly for evaluation. Start a new RL run from the existing frozen
+LAMP base-policy artifact; the base policy and training YAML are unchanged.
+
 Critic action scaling and partial chunks
 ---------------------------------------
 
@@ -777,7 +792,7 @@ zero after normalization in the data Q forward. Full actor/target chunks do
 not need this mask. The Q input dimensions stay unchanged; no separate mask
 feature is added. Reward masking and macro-step discounting are unchanged.
 
-Old checkpoints remain shape-compatible, but their Q functions change under
-the new scaling. Start fresh critic training or explicitly migrate critic
+Action scaling alone preserves checkpoint tensor shapes, but Q functions change
+under the new scaling. Start fresh critic training or explicitly migrate critic
 weights for the changed normalization; an ordinary resume does not perform
 that migration.

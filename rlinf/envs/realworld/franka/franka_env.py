@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import copy
+import json
 import queue
 import time
 from dataclasses import dataclass, field
@@ -58,6 +59,7 @@ class FrankaRobotConfig:
     camera_crop_regions: Optional[dict[str, list[float]]] = None
 
     is_dummy: bool = False
+    log_pose_tracking: bool = False  # Include base-frame command/feedback in step info.
     use_dense_reward: bool = False
     reward_scale: float = 1.0  # Scale dense reward to make training stable
     step_frequency: float = 10.0  # Max number of steps per second
@@ -373,10 +375,18 @@ class FrankaEnv(gym.Env):
         """
         start_time = time.time()
 
+        trace_started = time.monotonic() if self.config.log_pose_tracking else None
+        trace_before = (
+            copy.deepcopy(self._franka_state.to_dict())
+            if self.config.log_pose_tracking
+            else None
+        )
         action = np.asarray(action, dtype=float)
+        input_action = action.copy() if self.config.log_pose_tracking else None
         if action.shape != self.action_space.shape or not np.isfinite(action).all():
             raise ValueError("Invalid robot action shape or nonfinite values")
         action = np.clip(action, self.action_space.low, self.action_space.high)
+        clipped_action = action.copy() if self.config.log_pose_tracking else None
         xyz_delta = action[:3]
 
         self.next_position = self._franka_state.tcp_pose.copy()
@@ -395,6 +405,7 @@ class FrankaEnv(gym.Env):
             ee_action = action[6:]
             is_ee_action_effective = self._end_effector_action(ee_action)
 
+            requested_pose = self.next_position.copy()
             safe_position = self._clip_position_to_safety_box(self.next_position)
             if self._is_hand:
                 xyz_scale, rot_scale = self.config.action_scale[:2]
@@ -407,7 +418,9 @@ class FrankaEnv(gym.Env):
                         R.from_quat(safe_position[3:])
                         * R.from_quat(self._franka_state.tcp_pose[3:]).inv()
                     ).as_euler("xyz") / rot_scale
+            command_started = time.monotonic()
             self._move_action(safe_position)
+            command_finished = time.monotonic()
 
         self._num_steps += 1
         step_time = time.time() - start_time
@@ -417,6 +430,15 @@ class FrankaEnv(gym.Env):
             self._franka_state = self._controller.get_state().wait()[0]
         else:
             self._franka_state = self._franka_state
+        feedback_received = time.monotonic()
+        previous_feedback_at = getattr(self, "_pose_trace_feedback_at", None)
+        if self.config.log_pose_tracking:
+            self._pose_trace_feedback_at = feedback_received
+        trace_after = (
+            copy.deepcopy(self._franka_state.to_dict())
+            if self.config.log_pose_tracking
+            else None
+        )
         observation = self._get_observation()
 
         # Calculate reward and update the internal hold counter
@@ -450,6 +472,47 @@ class FrankaEnv(gym.Env):
             if self._last_hand_command is not None:
                 executed[6:] = self._last_hand_command
             info["executed_action"] = executed
+        if self.config.log_pose_tracking and not self.config.is_dummy:
+            from rlinf.utils.eval_action_debug import jsonable
+
+            # Encode once so Gym vector batching preserves this as one record.
+            # All poses here are base-frame xyz + quaternion xyzw, before wrappers.
+            info["robot_pose_trace"] = json.dumps(
+                jsonable(
+                    {
+                        "schema_version": 1,
+                        "frame": "robot_base",
+                        "pose_format": "xyz_quaternion_xyzw",
+                        "step": self._num_steps,
+                        "action_base_input": input_action,
+                        "action_base_clipped": clipped_action,
+                        "action_scale": self.config.action_scale,
+                        "configured_compliance": self.config.compliance_param,
+                        "actual_compliance_at_reset": getattr(
+                            self, "_pose_trace_compliance", None
+                        ),
+                        "state_before": trace_before,
+                        "requested_pose": requested_pose,
+                        "sent_pose": safe_position.astype(np.float32),
+                        "state_after": trace_after,
+                        "command_start_elapsed_s": command_started - trace_started,
+                        "command_rpc_s": command_finished - command_started,
+                        "feedback_elapsed_s": feedback_received - trace_started,
+                        "state_before_age_s": (
+                            trace_started - previous_feedback_at
+                            if previous_feedback_at is not None
+                            else None
+                        ),
+                        "feedback_interval_s": (
+                            feedback_received - previous_feedback_at
+                            if previous_feedback_at is not None
+                            else None
+                        ),
+                        "step_elapsed_s": time.monotonic() - trace_started,
+                        "step_frequency": self.config.step_frequency,
+                    }
+                )
+            )
         return observation, reward, terminated, truncated, info
 
     @property
@@ -615,10 +678,16 @@ class FrankaEnv(gym.Env):
             joint_reset = True
 
         self.go_to_rest(joint_reset)
+        if self.config.log_pose_tracking:
+            self._pose_trace_compliance = (
+                self._controller.get_compliance_params().wait()[0]
+            )
 
         self._clear_error()
         self._num_steps = 0
         self._franka_state = self._controller.get_state().wait()[0]
+        if self.config.log_pose_tracking:
+            self._pose_trace_feedback_at = time.monotonic()
         observation = self._get_observation()
 
         return observation, {}

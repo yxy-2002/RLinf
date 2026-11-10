@@ -80,13 +80,27 @@ def realworld_robot_spec(robot_type: str = "wuji") -> LampRobotSpec:
     raise ValueError(f"Unsupported RealWorld robot: {robot_type}")
 
 
+def realworld_hand_type(spec: LampRobotSpec) -> str:
+    """Validate the robot layout without restricting action-scale unit labels.
+
+    Scale labels may differ from the legacy 0.07 preset. They are retained in
+    the model contract; the environment's action_scale controls execution.
+    """
+    for reference, hand_type in (
+        (wuji_robot_spec(), "wuji_hand"),
+        (ruiyan_robot_spec(), "ruiyan_hand"),
+    ):
+        if replace(spec, arm_action_units=reference.arm_action_units) == reference:
+            return hand_type
+    raise ValueError("Unsupported RealWorld robot spec")
+
+
 def measured_states(
     observation: dict, spec: LampRobotSpec | None = None
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Extract measured normalized hand and reset-relative arm state."""
     spec = spec or wuji_robot_spec()
-    if spec not in (wuji_robot_spec(), ruiyan_robot_spec()):
-        raise ValueError("Unsupported RealWorld robot spec")
+    realworld_hand_type(spec)
     width = spec.hand_state_dim
     states = torch.as_tensor(observation["states"], dtype=torch.float32)
     if (

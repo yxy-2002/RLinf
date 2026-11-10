@@ -285,3 +285,22 @@ def test_chunk_discard_reason_and_actual_action_source(control, intervene, expec
     assert "schema_version" not in record
     record["sent_action_chunk"] = [[[0.0]]]
     assert enrich_action_chunk(record)["suffix_discard_reason"] is None
+
+
+def test_robot_pose_trace_survives_vector_info_and_debug_serialization():
+    import numpy as np
+
+    adapter = make_adapter()
+    adapter.debug_actions = True
+    adapter.reset()
+    original = adapter.env.step
+    trace = {"frame": "robot_base", "sent_pose": [1, 2, 3, 0, 0, 0, 1]}
+
+    def traced_step(*args, **kwargs):
+        obs, reward, term, trunc, info = original(*args, **kwargs)
+        info["robot_pose_trace"] = np.array([json.dumps(trace)], dtype=object)
+        return obs, reward, term, trunc, info
+
+    adapter.env.step = traced_step
+    adapter.step(torch.zeros(1, 26))
+    assert adapter.debug_steps[0]["robot_pose_trace"] == trace

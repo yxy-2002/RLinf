@@ -53,13 +53,19 @@ def _relu_mlp(
     *,
     final_scale: float | None = None,
 ) -> nn.Sequential:
-    """Build a plain ReLU MLP without normalization layers."""
+    """Build a ReLU MLP with LayerNorm before each hidden activation."""
 
     layers: list[nn.Module] = []
     previous_dim = int(input_dim)
     for hidden_dim in hidden_dims:
         hidden_dim = int(hidden_dim)
-        layers.extend((nn.Linear(previous_dim, hidden_dim), nn.ReLU()))
+        layers.extend(
+            (
+                nn.Linear(previous_dim, hidden_dim),
+                nn.LayerNorm(hidden_dim),
+                nn.ReLU(),
+            )
+        )
         previous_dim = hidden_dim
     output = nn.Linear(previous_dim, int(output_dim))
     if final_scale is not None:
@@ -144,6 +150,7 @@ class LampResidualActor(nn.Module):
             hidden_dims[:-1],
             hidden_dims[-1],
         )
+        self.trunk.append(nn.LayerNorm(hidden_dims[-1]))
         self.trunk.append(nn.ReLU())
         self.mean_head = nn.Linear(hidden_dims[-1], self.action_dim)
         self.log_std_head = nn.Linear(hidden_dims[-1], self.action_dim)
@@ -289,6 +296,14 @@ class LampResidualCriticEncoder(nn.Module):
                     features,
                     layer.weight.detach(),
                     None if layer.bias is None else layer.bias.detach(),
+                )
+            elif isinstance(layer, nn.LayerNorm):
+                features = F.layer_norm(
+                    features,
+                    layer.normalized_shape,
+                    None if layer.weight is None else layer.weight.detach(),
+                    None if layer.bias is None else layer.bias.detach(),
+                    layer.eps,
                 )
             else:
                 features = layer(features)

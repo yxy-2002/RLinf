@@ -15,6 +15,29 @@ env:
     max_episode_steps: 400
     override_cfg:
       max_num_steps: 400
+      action_scale: [0.04, 0.5, 1.0]
+      compliance_param:
+        translational_stiffness: 3000
+        translational_damping: 89
+        rotational_stiffness: 300
+        rotational_damping: 9
+
+        translational_Ki: 0.1
+        rotational_Ki: 0.1
+
+        translational_clip_x: 0.01
+        translational_clip_y: 0.01
+        translational_clip_z: 0.01
+        translational_clip_neg_x: 0.01
+        translational_clip_neg_y: 0.01
+        translational_clip_neg_z: 0.01
+
+        rotational_clip_x: 0.05
+        rotational_clip_y: 0.05
+        rotational_clip_z: 0.05
+        rotational_clip_neg_x: 0.05
+        rotational_clip_neg_y: 0.05
+        rotational_clip_neg_z: 0.05
     video_cfg:
       save_video: true
       video_base_dir: ${runner.logger.log_path}/video/eval
@@ -24,7 +47,7 @@ env:
       - main_images
 rollout:
   model:
-    model_path: /workspace/yxy_RLinf/RLinf/outputs/stamp_new50_four_models_20261102/film_baseline/dp/actor/artifact
+    model_path: /workspace/yxy_RLinf/RLinf/outputs/stamp30_five_priors_20261110/production/film/dp/actor/artifact
 reward:
   model:
     model_path: /workspace/yxy_RLinf/RLinf/logs/reward_model/20261030-140506-ruiyan_reward_training_stamp_seal/ruiyan-stamp-seal-resnet18/checkpoints/global_step_400/actor/model_state_dict/full_weights.pt

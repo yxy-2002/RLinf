@@ -7,16 +7,42 @@ defaults:
 runner:
   resume_dir: null
   logger:
-    experiment_name: ruiyan_lamp_rlpd_stamp_seal_50demo_film_015_010
+    experiment_name: ruiyan_lamp_rlpd_stamp_seal_30demo_film_015_010
 
 env:
   eval:
     glove_config:
       left_button_mode: toggle
+    max_episode_steps: 400
+    override_cfg:
+      max_num_steps: 400
+      action_scale: [0.04, 0.5, 1.0]
+      compliance_param:
+        translational_stiffness: 3000
+        translational_damping: 89
+        rotational_stiffness: 300
+        rotational_damping: 9
+
+        translational_Ki: 0.1
+        rotational_Ki: 0.1
+
+        translational_clip_x: 0.01
+        translational_clip_y: 0.01
+        translational_clip_z: 0.01
+        translational_clip_neg_x: 0.01
+        translational_clip_neg_y: 0.01
+        translational_clip_neg_z: 0.01
+
+        rotational_clip_x: 0.05
+        rotational_clip_y: 0.05
+        rotational_clip_z: 0.05
+        rotational_clip_neg_x: 0.05
+        rotational_clip_neg_y: 0.05
+        rotational_clip_neg_z: 0.05
 
 actor:
   model:
-    model_path: /workspace/yxy_RLinf/RLinf/outputs/stamp_new50_four_models_20261102/film_baseline/dp/actor/artifact
+    model_path: /workspace/yxy_RLinf/RLinf/outputs/stamp_tail30_five_priors_20261107/film/dp/actor/artifact
     wrist_residual_scale: 0.15
     hand_residual_scale: 0.1
     actor_input: condition
@@ -28,11 +54,9 @@ algorithm:
   demo_buffer:
     clamp_negative_hand_states: true
     load_path:
-    - /workspace/yxy_RLinf/RLinf/outputs/stamp_new50_state_noise_20261102/20261102-112724-ruiyan_demo_data_stamp_seal_limited/demos
-    - /workspace/yxy_RLinf/RLinf/outputs/stamp_new50_state_noise_20261102/20261102-113816-ruiyan_demo_data_stamp_seal_limited/demos
-    - /workspace/yxy_RLinf/RLinf/outputs/stamp_new50_state_noise_20261102/20261102-115413-ruiyan_demo_data_stamp_seal_limited/demos
-    - /workspace/yxy_RLinf/RLinf/outputs/stamp_new50_state_noise_20261102/20261102-121031-ruiyan_demo_data_stamp_seal_limited/demos
-    - /workspace/yxy_RLinf/RLinf/outputs/stamp_new50_state_noise_20261102/20261102-122526-ruiyan_demo_data_stamp_seal_limited/demos
+    - /workspace/yxy_RLinf/RLinf/logs/stamp_seal_50demo_20261107/20261107-083723-ruiyan_demo_data_stamp_seal_limited/demos
+    - /workspace/yxy_RLinf/RLinf/logs/stamp_seal_50demo_20261107/20261107-084651-ruiyan_demo_data_stamp_seal_limited/demos
+    - /workspace/yxy_RLinf/RLinf/logs/stamp_seal_50demo_20261107/20261107-085911-ruiyan_demo_data_stamp_seal_limited/demos
 
 reward:
   model:

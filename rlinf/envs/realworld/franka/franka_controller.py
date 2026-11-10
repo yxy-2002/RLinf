@@ -238,6 +238,11 @@ class FrankaController(Worker):
         self._reconf_client.update_configuration(params)
         self.log_debug(f"Reconfigure compliance parameters: {params}")
 
+    def get_compliance_params(self) -> dict:
+        """Read actual controller gains for diagnostic logs without changing them."""
+        config = self._reconf_client.get_configuration(timeout=5.0)
+        return {key: value for key, value in config.items() if key != "groups"}
+
     def is_robot_up(self) -> bool:
         """Check whether the arm and active end-effector are ready."""
         arm_ok = self._ros.get_input_channel_status(self._arm_state_channel)

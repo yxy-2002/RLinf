@@ -8,6 +8,32 @@ runner:
     log_path: ./logs
     experiment_name: ruiyan-demo-data-pipette
   pause_between_episodes: true
+env:
+  eval:
+    override_cfg:
+      action_scale: [0.03, 0.5, 1.0]
+      compliance_param:
+        translational_stiffness: 3000
+        translational_damping: 89
+        rotational_stiffness: 300
+        rotational_damping: 9
+
+        translational_Ki: 0.1
+        rotational_Ki: 0.1
+
+        translational_clip_x: 0.01
+        translational_clip_y: 0.01
+        translational_clip_z: 0.01
+        translational_clip_neg_x: 0.01
+        translational_clip_neg_y: 0.01
+        translational_clip_neg_z: 0.01
+
+        rotational_clip_x: 0.05
+        rotational_clip_y: 0.05
+        rotational_clip_z: 0.05
+        rotational_clip_neg_x: 0.05
+        rotational_clip_neg_y: 0.05
+        rotational_clip_neg_z: 0.05
 reward:
   model:
     model_path: /workspace/yxy_RLinf/RLinf/logs/20261105-131625-ruiyan_reward_training_pipette/ruiyan-pipette-resnet18/checkpoints/global_step_100/actor/model_state_dict/full_weights.pt

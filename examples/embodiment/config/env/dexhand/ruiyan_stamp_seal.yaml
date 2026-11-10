@@ -5,7 +5,7 @@ env:
     override_cfg:
       max_num_steps: 300
       target_ee_pose:
-      - 0.54868107 
+      - 0.57868107 
       - 0.12284698  
       - 0.33251921  
       - 2.03791584 

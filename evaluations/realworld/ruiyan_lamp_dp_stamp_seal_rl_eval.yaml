@@ -9,7 +9,7 @@ runner:
   logger:
     log_path: ./logs/eval/ruiyan_lamp
     experiment_name: ruiyan_lamp_dp_stamp_seal_rl_eval
-  ckpt_path: /workspace/yxy_RLinf/RLinf/logs/20261104-13:57:49-ruiyan_lamp_rlpd_stamp_seal_film/ruiyan_lamp_rlpd_stamp_seal_50demo_film_015_010/checkpoints/global_step_13000
+  ckpt_path: /workspace/yxy_RLinf/RLinf/logs/20261108-13:53:31-ruiyan_lamp_rlpd_stamp_seal_film/ruiyan_lamp_rlpd_stamp_seal_30demo_film_015_010/checkpoints/global_step_12000
 env:
   eval:
     rollout_epoch: 30
@@ -17,9 +17,6 @@ env:
     max_episode_steps: 400
     override_cfg:
       max_num_steps: 400
-      compliance_param:
-        translational_stiffness: 1000
-        rotational_stiffness: 150
     video_cfg:
       save_video: true
       video_base_dir: ${runner.logger.log_path}/video/eval
@@ -29,8 +26,7 @@ env:
       - main_images
 rollout:
   model:
-    # Keep the base artifact, residual bounds and inputs identical to training.
-    model_path: /workspace/yxy_RLinf/RLinf/outputs/stamp_new50_four_models_20261102/film_baseline/dp/actor/artifact
+    model_path: /workspace/yxy_RLinf/RLinf/outputs/stamp_tail30_five_priors_20261107/film/dp/actor/artifact
     wrist_residual_scale: 0.15
     hand_residual_scale: 0.1
     actor_input: condition

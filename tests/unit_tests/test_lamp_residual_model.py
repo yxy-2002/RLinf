@@ -28,7 +28,10 @@ from rlinf.models.embodiment.lamp.policy_wrapper import (
     LampPlan,
     canonicalize_single_arm_core_quaternion,
 )
-from rlinf.models.embodiment.lamp.residual_sac import LampResidualSACPolicy
+from rlinf.models.embodiment.lamp.residual_sac import (
+    LampResidualCriticEncoder,
+    LampResidualSACPolicy,
+)
 from rlinf.models.embodiment.lamp.robot_spec import dexjoco_robot_spec
 
 
@@ -216,12 +219,21 @@ def test_v3_actor_and_causal_entropy_contract(
     trunk_relu = [layer for layer in actor.trunk if isinstance(layer, nn.ReLU)]
     assert len(trunk_linear) == 3
     assert len(trunk_relu) == 3
+    assert [type(layer) for layer in actor.trunk] == [
+        nn.Linear,
+        nn.LayerNorm,
+        nn.ReLU,
+    ] * 3
     assert trunk_linear[0].in_features == 256
     assert all(layer.out_features == 256 for layer in trunk_linear)
     assert actor.mean_head is not actor.log_std_head
     for head in policy.q_head.qs:
         assert sum(isinstance(layer, nn.ReLU) for layer in head.network) == 3
-        assert not any(isinstance(layer, nn.LayerNorm) for layer in head.network)
+        assert [type(layer) for layer in head.network] == [
+            nn.Linear,
+            nn.LayerNorm,
+            nn.ReLU,
+        ] * 3 + [nn.Linear]
         output = head.network[-1]
         assert isinstance(output, nn.Linear)
         assert torch.allclose(output.weight.norm(), torch.tensor(0.01))
@@ -240,7 +252,15 @@ def test_v3_actor_and_causal_entropy_contract(
     mask = policy.causal_mask.reshape(1, -1)
     assert flat.shape == (2, 16 * core_dim)
     assert torch.count_nonzero(flat[:, ~mask[0]]) == 0
-    assert torch.allclose(log_std, torch.full_like(log_std, -9.0), atol=2e-2)
+    # LayerNorm changes feature scale; the initialization target is encoded in
+    # the bias, with a small feature-dependent contribution from head weights.
+    torch.testing.assert_close(
+        actor._bounded_log_std(actor.log_std_head.bias),
+        torch.full_like(actor.log_std_head.bias, -9.0),
+    )
+    assert torch.isfinite(log_std).all()
+    assert (log_std >= actor.log_std_min).all()
+    assert (log_std <= actor.log_std_max).all()
     coordinate = actor.coordinate_log_prob(mean, log_std, pre_tanh)
     assert torch.allclose(
         log_prob,
@@ -383,16 +403,14 @@ def test_q_gradient_reaches_only_decoder_causal_residual(
     active_coordinate: tuple[int, int],
     inactive_coordinate: tuple[int, int],
 ) -> None:
+    torch.manual_seed(42)
     policy = _policy(prior)
     observation = {"condition": torch.zeros(1, 256)}
     with torch.no_grad():
         for parameter in policy.residual_actor.parameters():
             parameter.zero_()
-        for head in policy.q_head.qs:
-            for layer in head.network:
-                if isinstance(layer, nn.Linear):
-                    layer.weight.fill_(0.01)
-                    layer.bias.fill_(0.1)
+    # Keep nonuniform Q weights: identical hidden coordinates are removed by
+    # LayerNorm and would make this gradient-routing fixture constant.
 
     action, _, context = policy.sac_forward(observation, deterministic=True)
     policy.sac_q_forward(
@@ -547,3 +565,45 @@ def test_residual_factory_disables_temporal_ensemble_and_uses_v4_defaults(
     assert policy.num_q_heads == 2
     assert policy.eval_base_noise_seed is None
     assert not hasattr(policy, "queue_slots")
+
+
+@pytest.mark.parametrize("observation_dim", [256, 1280])
+def test_layernorm_critic_detach_preserves_action_gradient(
+    observation_dim: int,
+) -> None:
+    """Actor updates keep Q action gradients without updating any Q parameters."""
+    torch.manual_seed(42)
+    critic = LampResidualCriticEncoder(observation_dim=observation_dim, action_dim=184)
+    observation = torch.randn(4, observation_dim)
+    action = torch.randn(4, 184, requires_grad=True)
+    expected = critic(observation, action)
+    expected_action_grad = torch.autograd.grad(expected.sum(), action)[0]
+    detached = critic(observation, action, detach_parameters=True)
+    torch.testing.assert_close(detached, expected)
+    detached.sum().backward()
+    torch.testing.assert_close(action.grad, expected_action_grad)
+    assert torch.isfinite(action.grad).all()
+    assert action.grad.abs().sum() > 0
+    assert all(parameter.grad is None for parameter in critic.parameters())
+
+    critic(observation, action.detach()).square().mean().backward()
+    for layer in critic.network:
+        if isinstance(layer, nn.LayerNorm):
+            for parameter in layer.parameters():
+                assert parameter.grad is not None
+                assert torch.isfinite(parameter.grad).all()
+                assert parameter.grad.abs().sum() > 0
+
+
+def test_actor_layernorm_receives_policy_gradients() -> None:
+    """The new actor affine normalization parameters participate in learning."""
+    torch.manual_seed(42)
+    actor = _policy("pca").residual_actor
+    mean, log_std = actor.distribution_parameters(torch.randn(4, 256))
+    (mean.square().mean() + log_std.square().mean()).backward()
+    for layer in actor.trunk:
+        if isinstance(layer, nn.LayerNorm):
+            for parameter in layer.parameters():
+                assert parameter.grad is not None
+                assert torch.isfinite(parameter.grad).all()
+                assert parameter.grad.abs().sum() > 0

@@ -25,7 +25,7 @@ env:
       - main_images
 rollout:
   model:
-    model_path: /workspace/yxy_RLinf/RLinf/outputs/pipette_50demo_five_priors_20261106/mlp/dp/actor/artifact
+    model_path: /workspace/yxy_RLinf/RLinf/outputs/pipette_50demo_five_priors_20261106/film/dp/actor/artifact
 reward:
   model:
     model_path: /workspace/yxy_RLinf/RLinf/logs/20261105-131625-ruiyan_reward_training_pipette/ruiyan-pipette-resnet18/checkpoints/global_step_100/actor/model_state_dict/full_weights.pt

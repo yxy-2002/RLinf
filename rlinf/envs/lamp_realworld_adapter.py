@@ -5,15 +5,16 @@
 
 from __future__ import annotations
 
+import json
 import time
 
+import numpy as np
 import torch
 
 from rlinf.data.datasets.lamp.realworld import (
     camera_slots,
     measured_states,
-    ruiyan_robot_spec,
-    wuji_robot_spec,
+    realworld_hand_type,
 )
 from rlinf.envs.lamp_adapter import LampEnvAdapter, LampObservationHistory
 from rlinf.utils.eval_action_debug import jsonable
@@ -26,14 +27,8 @@ class RealWorldLampAdapter(LampEnvAdapter):
 
     def __init__(self, env, cfg, model_cfg) -> None:
         super().__init__(env, cfg, model_cfg)
-        if self.robot_spec not in (wuji_robot_spec(), ruiyan_robot_spec()):
-            raise ValueError(
-                "This adapter requires a supported RealWorld command specification"
-            )
+        expected = realworld_hand_type(self.robot_spec)
         hand_type = cfg.get("override_cfg", {}).get("end_effector_type")
-        expected = (
-            "ruiyan_hand" if self.robot_spec == ruiyan_robot_spec() else "wuji_hand"
-        )
         if hand_type is not None and hand_type != expected:
             raise ValueError("Environment hand and LAMP robot spec differ")
         if int(env.num_envs) != 1:
@@ -93,6 +88,13 @@ class RealWorldLampAdapter(LampEnvAdapter):
                         "state_after": self._debug_state,
                         "sent_env_action": actions[0],
                         "executed_action": info.get("executed_action"),
+                        "robot_pose_trace": (
+                            json.loads(
+                                np.asarray(info["robot_pose_trace"]).reshape(-1)[0]
+                            )
+                            if "robot_pose_trace" in info
+                            else None
+                        ),
                         "intervene_flag": info.get("intervene_flag", False),
                         "control_info": {
                             key: info[key]
