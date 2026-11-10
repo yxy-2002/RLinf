@@ -643,6 +643,24 @@ SHA-256 和实测端点。Wuji 标定保持不变。四指继续选择 ``index_b
 弯曲终点对应的收拢输出为 ``0–0.09``。这些是回放的命令值，并非机械手实测运动。
 六路直映射算法没有补偿这种联动。
 
+DP 手部 latent 归一化
+~~~~~~~~~~~~~~~~~~~~~
+
+冻结 LSTM 或 PCA prior 后，
+``actor.model.hand_prior.latent_normalization`` 默认采用 ``limits``，使用有效的**训练集**
+token 拟合每个手部 latent 维度的最小值和最大值，将该范围映射到 ``[-1, 1]``。
+省略该配置或设置为 ``null`` 时，LSTM/PCA 使用 ``limits``，MLP/VQ 保留 ``standard``。
+显式设置 ``standard`` 可复现连续 latent 的旧均值/标准差归一化。
+机械臂各维始终使用均值/标准差，
+观察输入及 prior 输入/输出的归一化不变。验证集目标不做截断。
+
+limits 模式使用独立的派生目标缓存，并要求重新训练 DP。artifact 的
+``core_action_mean`` 和 ``core_action_std`` 在 latent 维度保存仿射变换的
+中点和半宽，在机械臂维度仍保存均值和标准差。常数维度使用正的缩放下限，
+归一化为零。导出的 ``hand_latent_clip_range: 1.0`` 用于 DDIM 采样，
+机械臂保留 ``[-2, 2]`` 裁剪。旧 artifact 的手部裁剪默认仍为 2。
+新 artifact 需要使用支持该架构字段的代码加载。
+
 残差 actor 与 critic 的 LayerNorm
 --------------------------------
 

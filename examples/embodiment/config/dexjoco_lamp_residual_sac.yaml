@@ -67,7 +67,7 @@ algorithm:
     initial_alpha: 0.01
     # Inferred as target_entropy_per_dim * K * core_action_dim.
     target_entropy: null
-    target_entropy_per_dim: -1.0
+    target_entropy_per_dim: -0.5
     optim:
       lr: 1.0e-4
       lr_scheduler: torch_constant

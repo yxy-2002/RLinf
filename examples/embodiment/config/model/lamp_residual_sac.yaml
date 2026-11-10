@@ -10,10 +10,10 @@ residual_application: corrected_plan_crop
 base_use_temporal_ensemble: false
 # Frozen feature consumed by the residual actor: the fused 256D diffusion
 # condition or the flattened 1280D pre-fusion visual/state feature.
-actor_input: condition
+actor_input: pre_fusion
 # Frozen feature consumed by the Q ensemble, independently selectable from the
 # actor input.  ``pre_fusion`` is 512+512+128+128=1280D.
-critic_observation_input: condition
+critic_observation_input: pre_fusion
 entropy_scope: decoder_causal
 action_dim: 23
 action_horizon: 16

@@ -32,6 +32,59 @@ import numpy as np
 import torch
 
 
+def resolve_hand_latent_normalization(source: str, mode: str | None = None) -> str:
+    """Select DP normalization, preserving the MLP and VQ target contracts.
+
+    Args:
+        source: Hand prior type used by the worker or exported policy.
+        mode: Explicit override, or None to use the prior-specific default.
+
+    Returns:
+        Limits for continuous LSTM/PCA latents by default, standard otherwise.
+
+    Raises:
+        ValueError: If the mode is unknown or limits is used without latents.
+    """
+    has_latents = source in {"lamplstm", "pca"}
+    if mode is None:
+        mode = "limits" if has_latents else "standard"
+    if mode not in {"standard", "limits"}:
+        raise ValueError(f"Unknown hand latent normalization: {mode}")
+    if mode == "limits" and not has_latents:
+        raise ValueError("Latent limits normalization requires lamplstm or pca")
+    return mode
+
+
+def fit_dp_core_normalization(
+    training_values: np.ndarray, arm_dim: int, hand_mode: str = "limits"
+) -> tuple[np.ndarray, np.ndarray]:
+    """Fit a reversible affine transform using valid training tokens only.
+
+    Arm coordinates always use mean/std. With ``limits``, hand coordinates
+    use midpoint/half-range, mapping training extrema to [-1, 1]. Constant
+    coordinates map to zero. No target clipping or second standardization
+    is applied; validation values may fall outside the training bounds.
+    """
+    values = np.asarray(training_values)
+    if hand_mode not in {"standard", "limits"}:
+        raise ValueError(f"Unknown hand latent normalization: {hand_mode}")
+    if (
+        values.ndim != 2
+        or len(values) == 0
+        or not 0 < arm_dim < values.shape[1]
+        or not np.isfinite(values).all()
+    ):
+        raise ValueError("Expected finite nonempty [tokens, arm+hand] values")
+    offset = values.mean(axis=0, dtype=np.float64).astype(np.float32)
+    scale = np.maximum(values.std(axis=0, dtype=np.float64).astype(np.float32), 1e-6)
+    if hand_mode == "limits":
+        low = values[:, arm_dim:].min(0).astype(np.float64)
+        high = values[:, arm_dim:].max(0).astype(np.float64)
+        offset[arm_dim:] = (low + high) / 2
+        scale[arm_dim:] = np.maximum((high - low) / 2, 1e-6)
+    return offset, scale
+
+
 def episode_ids(history_mask: np.ndarray, future_mask: np.ndarray) -> np.ndarray:
     """Recover episode boundaries from valid-future tails; validate history resets."""
     ends = np.flatnonzero(future_mask.sum(1) == 1)

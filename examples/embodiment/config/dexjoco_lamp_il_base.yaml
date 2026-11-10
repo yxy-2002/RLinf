@@ -77,6 +77,9 @@ actor:
       latent_dim: 2
       history_length: 8
       artifact_path: null
+      # null selects limits for LSTM/PCA and standard for MLP/VQ.
+      # Set standard explicitly to reproduce legacy continuous-latent training.
+      latent_normalization: null
       # Optional LSTM prior seam objective: none, mse, or delta_mse.
       # Uses actor.model.execution_horizon for the paired window stride.
       boundary_loss_type: none

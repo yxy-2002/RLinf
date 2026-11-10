@@ -56,6 +56,8 @@ from rlinf.models.embodiment.lamp.il_training_utils import (
     beta_warmup,
     configure_torch_runtime,
     episode_ids,
+    fit_dp_core_normalization,
+    resolve_hand_latent_normalization,
 )
 from rlinf.models.embodiment.lamp.policy_wrapper import LampPolicy, LampPolicySpec
 from rlinf.models.embodiment.lamp.resnet18 import load_hf_resnet18_params
@@ -542,6 +544,9 @@ class LampILWorker(Worker):
         return result
 
     def _prepare_dp_targets(self, source: str, priors: dict[str, Any]):
+        hand_mode = resolve_hand_latent_normalization(
+            source, self.cfg.actor.model.hand_prior.get("latent_normalization")
+        )
         binding = {
             side: payload[1]["metadata_sha256"] for side, payload in priors.items()
         }
@@ -554,6 +559,8 @@ class LampILWorker(Worker):
                 self.cfg.actor.model.hand_prior, resolve=True
             ),
         }
+        if hand_mode != "standard":
+            namespace_payload["hand_latent_normalization"] = hand_mode
         namespace = hashlib.sha256(
             json.dumps(namespace_payload, sort_keys=True).encode("utf-8")
         ).hexdigest()[:20]
@@ -575,9 +582,8 @@ class LampILWorker(Worker):
             raw_by_split[split] = raw
             masks[split] = mask
         selected = raw_by_split["train"][masks["train"] > 0]
-        mean = selected.mean(axis=0, dtype=np.float64).astype(np.float32)
-        std = np.maximum(
-            selected.std(axis=0, dtype=np.float64).astype(np.float32), 1e-6
+        mean, std = fit_dp_core_normalization(
+            selected, self.robot_spec.arm_action_dim, hand_mode
         )
         for split in ("train", "validation"):
             output = (raw_by_split[split] - mean) / std
@@ -1420,6 +1426,11 @@ def _single_dp_architecture(
         "hand_action_mean": statistics["hand_action_mean"].tolist(),
         "hand_action_std": statistics["hand_action_std"].tolist(),
     }
+    if (
+        resolve_hand_latent_normalization(source, prior_cfg.get("latent_normalization"))
+        == "limits"
+    ):
+        kwargs["hand_latent_clip_range"] = 1.0
     if source == "lamplstm":
         kwargs["lamplstm_model_config"] = dict(prior[1]["architecture"])
         if prior[1].get("history_contract") != "primitive_v1":

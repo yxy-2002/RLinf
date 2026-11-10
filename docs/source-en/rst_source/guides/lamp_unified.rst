@@ -766,6 +766,26 @@ settled replay of the recorded opposition endpoints produces bend commands of
 ``0–0.09``. These are replayed command values, not measured robot motion.
 The direct six-signal algorithm does not compensate for this coupling.
 
+DP hand latent normalization
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+For a frozen LSTM or PCA prior, the default
+``actor.model.hand_prior.latent_normalization`` is ``limits``: fit each hand latent
+coordinate's minimum and maximum on valid **training** tokens and map that range
+to ``[-1, 1]``. An omitted or ``null`` setting selects this default for LSTM/PCA
+and retains ``standard`` for MLP/VQ. Set ``standard`` explicitly to reproduce
+legacy mean/std normalization for continuous latents.
+Arm coordinates always retain mean/std normalization. Observations and prior
+input/output normalization are unchanged. Validation targets are not clipped.
+
+Limits mode creates a separate derived target cache and requires retraining DP.
+The artifact's ``core_action_mean`` and ``core_action_std`` store the affine
+midpoint and half-range for latent coordinates (mean/std for arm coordinates).
+A constant coordinate uses a positive scale floor and maps to zero. Exported
+``hand_latent_clip_range: 1.0`` applies during DDIM sampling; arm coordinates
+keep their ``[-2, 2]`` clipping. Older artifacts default to a hand limit of 2.
+Load new artifacts with code supporting this architecture field.
+
 Residual actor and critic LayerNorm
 ----------------------------------
 
