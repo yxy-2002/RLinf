@@ -5,7 +5,6 @@
 
 import pytest
 import yaml
-
 from toolkits.realworld_check.compare_pose_tracking import fit_gain, step_metrics
 
 

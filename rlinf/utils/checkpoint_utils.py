@@ -13,6 +13,8 @@ def load_rollout_checkpoint(
 ) -> Path:
     """Load full model weights without restoring learner or replay state.
 
+    Incompatible state dictionaries propagate errors from ``model.load_state_dict``.
+
     Args:
         model: Constructed policy with the same architecture as training.
         checkpoint_path: Full state-dict file, or a global_step, actor, or
@@ -23,7 +25,6 @@ def load_rollout_checkpoint(
 
     Raises:
         FileNotFoundError: No exported full weights exist at the supplied path.
-        RuntimeError: The state dict is incompatible with the constructed policy.
     """
     path = Path(checkpoint_path).expanduser()
     if path.is_dir():
