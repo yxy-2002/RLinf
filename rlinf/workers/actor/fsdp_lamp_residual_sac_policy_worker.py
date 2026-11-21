@@ -324,6 +324,12 @@ class LampResidualSACFSDPPolicy(EmbodiedSACFSDPPolicy):
             contract["utd_ratio"] = float(algorithm.utd_ratio)
         if self._cache_base_core_enabled():
             contract["replay_base_core_version"] = 1
+        if policy.rl_in_raw_action_space:
+            contract.update(
+                rl_in_raw_action_space=True,
+                residual_dim=policy.residual_dim,
+                residual_normalization=policy.residual_normalization,
+            )
         return contract
 
     def setup_sac_components(self) -> None:
@@ -724,7 +730,7 @@ class LampResidualSACFSDPPolicy(EmbodiedSACFSDPPolicy):
             self._residual_actor_metrics(
                 context,
                 log_pi=log_pi,
-                residual_scale=policy.residual_scale_per_core,
+                residual_scale=policy.residual_scale_per_coordinate,
             )
         )
         return actor_loss, -log_pi.mean(), metrics

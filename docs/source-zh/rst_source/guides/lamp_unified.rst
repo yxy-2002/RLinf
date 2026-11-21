@@ -223,14 +223,45 @@ macro transition 更新预算。有效 primitive rewards 求和，每个 macro t
 只应用一次 gamma 0.97。温度保留指数参数化和 decoder-causal 目标熵，base policy 保持冻结。
 
 真机和 Dexjoco 在 ``algorithm.entropy_tuning.target_entropy: null`` 时均自动设置
-``target_entropy = target_entropy_per_dim * K * core_action_dim``，
-仅统计 decoder-causal 残差坐标。通过
+``target_entropy = target_entropy_per_dim * K * residual_dim``，
+仅统计有效残差坐标。默认 ``residual_dim = core_action_dim``。通过
 ``algorithm.entropy_tuning.target_entropy_per_dim`` 分别配置每维目标熵：
 Dexjoco 默认为 ``-1.0``，真机默认为 ``-0.5``。K=8 且手部 latent 为二维时，
 睿研使用 ``-32``（6 维腕部 + 2 维 latent），Dexjoco 使用 ``-72``
 （7 维腕部 + 2 维 latent）。未指定新字段的旧配置仍使用每维 ``-0.5``。
 显式 ``target_entropy`` 必须与推导值一致。查看指标时，将 ``entropy_causal``
 与总目标熵比较，或将 ``entropy_causal_per_dim`` 与配置的每维目标比较。
+
+设置 ``actor.model.rl_in_raw_action_space: true``，在冻结 base policy 解码后的
+完整动作空间中学习 RL 残差。默认值为 ``false``，保持在 base core 空间中加残差。
+LSTM（FiLM/concat/none）、PCA、VQ 和 raw/MLP base policy 均保留原有 prior
+与观测特征。开启后，``residual_dim`` 等于机器人动作维度：Ruiyan 为 12，Wuji 为 26。
+Ruiyan 在 K=8、``target_entropy_per_dim: -0.5`` 时，目标熵自动设为 ``-48``。
+
+残差幅度仍使用归一化坐标。raw/MLP 使用 artifact 原有的 core mean/std；
+latent policy 使用腕部 core 统计和导出的手部 action mean/std，std 下限为 ``1e-6``。
+指令按 ``decoded_base_action + normalized_residual * raw_action_std`` 计算。
+actor 预测 H 步，仅前 K 步有效。梯度从 Q 经过动作相加到达 actor，base 和 prior
+保持冻结。replay 仍保存实际执行指令，缓存仍是原有 base core，解码时使用对应观测历史。
+
+切换此选项时，从同一 base artifact 新开 RL 训练。跨模式 checkpoint 和预转换的
+demo buffer 会被拒绝；原始录制 demo 可在启动时重新转换。默认 ``false`` 模式下的
+旧 checkpoint 仍兼容。训练示例：
+
+.. code-block:: bash
+
+   python examples/embodiment/train_async.py --config-name ruiyan_lamp_rlpd_stack_cube_film \
+     actor.model.rl_in_raw_action_space=true runner.resume_dir=null
+
+此命令选择解码后加残差的路径，并新开 RL 训练。
+独立评估时保持与训练相同的模式，并指定对应 checkpoint：
+
+.. code-block:: bash
+
+   bash evaluations/run_eval.sh realworld ruiyan_lamp_dp_stack_cube_rl_eval \
+     rollout.model.rl_in_raw_action_space=true runner.ckpt_path=/path/to/global_step_N
+
+此命令加载原始动作空间的残差 actor；base artifact、robot spec 和残差幅度需与训练一致。
 
 真机设置 ``actor.model.init_log_std: -2.5``，使新建 residual actor 在 tanh 前的
 高斯标准差接近 0.082。这显式控制初始噪声尺度，并非复刻 franka_infra 的随机
@@ -246,8 +277,9 @@ Dexjoco 保留 ``-9.0``。从训练 checkpoint 恢复时会加载 actor 已学�
 base plan，learner 保留其 core，并在入库前基于原始观测一次性补齐缺失的
 当前/下一状态 core。原始 demo 在启动时补齐；预转换 demo 使用运行目录内的
 缓存副本，不修改源数据。core 随 replay/demo 轨迹保存，内存淘汰或恢复
-checkpoint 后仍可复用。learner 继续解码 ``base core + residual``，
-保留通向 actor 的梯度。
+checkpoint 后仍可复用。``rl_in_raw_action_space: false`` 时，learner 继续解码
+``base core + residual``，保留通向 actor 的梯度；设为 ``true`` 时，先解码缓存 core，
+再加完整动作残差。
 
 ``actor.lamp_share_frozen_features: true`` 在同一次更新中让 data-Q 和 actor
 共享已 detach 的增强后当前观测特征，更新结束后释放。actor 使用的 Q 值仍在
@@ -409,6 +441,12 @@ RL 评估沿用相同日志文件。``policy`` 中新增同一次推理的
 ``planned_env_action_chunk``、``sent_env_action_chunk``，以及残差均值、对数标准差、
 scale 和 causal mask。core 数值是归一化模型坐标，不是电机位置；planned/sent
 动作是解码后的环境命令。记录不会额外采样策略或调用解码器。
+
+开启 ``rl_in_raw_action_space: true`` 时，``base_core_chunk`` 仍是原有 base core。
+``base_env_action_chunk`` 是其解码后的指令计划；``raw_residual_chunk``（也保存在
+``residual_chunk``）是归一化完整动作残差；``adapted_raw_action_chunk`` 是修正后的
+指令计划。记录中 ``rl_in_raw_action_space`` 为 true，并省略 ``adapted_core_chunk``，
+因为此时没有 latent 修正。
 ``prediction_wall_seconds`` 包含推理及动作传回 CPU 的时间，不包含网络或机器人执行时间。
 
 动作 chunk 使用 ``schema_version: 2``，保留原有字段，并新增

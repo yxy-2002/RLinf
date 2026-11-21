@@ -970,6 +970,9 @@ def validate_lamp_residual_contract_cfg(cfg: DictConfig, model_cfg: DictConfig) 
     )
 
     contract_version = int(model_cfg.get("contract_version", 0))
+    assert isinstance(model_cfg.get("rl_in_raw_action_space", False), bool), (
+        "rl_in_raw_action_space must be a boolean"
+    )
     assert contract_version in (4, 5), (
         "LAMP residual supports only contract_version 4 or 5"
     )

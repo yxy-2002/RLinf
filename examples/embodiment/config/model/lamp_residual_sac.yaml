@@ -8,6 +8,8 @@ is_lora: false
 contract_version: 4
 residual_application: corrected_plan_crop
 base_use_temporal_ensemble: false
+# Apply RL residuals after decoding, in normalized full-action coordinates.
+rl_in_raw_action_space: false
 # Frozen feature consumed by the residual actor: the fused 256D diffusion
 # condition or the flattened 1280D pre-fusion visual/state feature.
 actor_input: pre_fusion

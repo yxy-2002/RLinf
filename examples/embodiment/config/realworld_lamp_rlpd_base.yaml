@@ -95,6 +95,7 @@ actor:
     contract_version: 5
     residual_application: corrected_plan_crop
     base_use_temporal_ensemble: false
+    rl_in_raw_action_space: false
     actor_input: pre_fusion
     critic_observation_input: pre_fusion
     entropy_scope: decoder_causal

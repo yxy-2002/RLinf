@@ -259,8 +259,8 @@ transition. Alpha retains exponential parameterization and the decoder-causal
 target entropy. The base policy stays frozen.
 
 When ``algorithm.entropy_tuning.target_entropy: null``, both environments infer
-``target_entropy = target_entropy_per_dim * K * core_action_dim`` using only
-decoder-causal residual coordinates. Set
+``target_entropy = target_entropy_per_dim * K * residual_dim`` using only
+active residual coordinates. By default, ``residual_dim = core_action_dim``. Set
 ``algorithm.entropy_tuning.target_entropy_per_dim`` independently: Dexjoco
 defaults to ``-1.0`` and RealWorld to ``-0.5``. For K=8 and a two-dimensional
 hand latent, Ruiyan uses ``-32`` (6 arm + 2 latent coordinates) and Dexjoco
@@ -268,6 +268,44 @@ uses ``-72`` (7 arm + 2 latent coordinates). Configs without the new field
 retain ``-0.5`` per dimension. An explicit ``target_entropy`` must match the
 inferred value. Compare ``entropy_causal`` with the total target, or
 ``entropy_causal_per_dim`` with the configured per-dimension target.
+
+Set ``actor.model.rl_in_raw_action_space: true`` to learn RL residuals in the
+full action space after the frozen base policy decodes its plan. The default
+is ``false``, which preserves residuals in the base core space. LSTM
+(FiLM/concat/none), PCA, VQ and raw/MLP base policies retain their original
+prior and observation features. With the option enabled, ``residual_dim`` is
+the robot action width: 12 for Ruiyan or 26 for Wuji. For Ruiyan with K=8 and
+``target_entropy_per_dim: -0.5``, the inferred target entropy is ``-48``.
+
+Residual scales remain in normalized coordinates. For raw/MLP, use the
+artifact's original core mean/std. For latent policies, use the arm core
+statistics and the exported hand action mean/std, with std at least ``1e-6``.
+The command is ``decoded_base_action + normalized_residual * raw_action_std``.
+The actor predicts H steps; only the first K steps are active. Gradients flow
+from Q through this addition to the actor; the base and prior remain frozen.
+Replay stores executed commands and continues caching the original base core,
+which is decoded with the corresponding observation history.
+
+Start a new RL run from the same base artifact when changing this option.
+Cross-mode checkpoints and preconverted demo buffers are rejected. Raw recorded
+demos can be converted again at startup; checkpoints made with the default
+``false`` remain compatible. Train with:
+
+.. code-block:: bash
+
+   python examples/embodiment/train_async.py --config-name ruiyan_lamp_rlpd_stack_cube_film \
+     actor.model.rl_in_raw_action_space=true runner.resume_dir=null
+
+This selects the decoded-action residual path and starts a fresh RL run.
+For independent evaluation, match the training mode and provide its checkpoint:
+
+.. code-block:: bash
+
+   bash evaluations/run_eval.sh realworld ruiyan_lamp_dp_stack_cube_rl_eval \
+     rollout.model.rl_in_raw_action_space=true runner.ckpt_path=/path/to/global_step_N
+
+This loads the raw-space residual actor while keeping the base artifact,
+robot spec and residual scales matched to training.
 
 RealWorld sets ``actor.model.init_log_std: -2.5`` so a fresh residual actor
 starts near Gaussian standard deviation 0.082 before tanh. This controls the
@@ -287,7 +325,9 @@ missing current/next cores once, from the original observations before replay
 insertion. Raw demos are prepared at startup; converted demos receive a
 run-local cached copy without modifying the source dataset. The cores are
 saved with replay/demo trajectories and survive eviction and checkpoint resume.
-The learner still decodes ``base core + residual`` with gradients to the actor.
+With ``rl_in_raw_action_space: false``, the learner decodes
+``base core + residual`` with gradients to the actor. With ``true``, it first
+decodes the cached core and adds the full-action residual afterward.
 
 ``actor.lamp_share_frozen_features: true`` shares detached augmented current
 features between data-Q and the actor within one update, then releases them.
@@ -489,7 +529,15 @@ correction), ``planned_env_action_chunk`` and ``sent_env_action_chunk`` from the
 same forward pass, plus residual mean, log standard deviation, scale and causal
 mask. Core values are normalized model coordinates, not motor positions; the
 planned/sent action chunks are decoded environment commands. No extra policy
-sample or decoder call is made for logging. ``prediction_wall_seconds`` includes
+sample or decoder call is made for logging.
+
+With ``rl_in_raw_action_space: true``, ``base_core_chunk`` still contains the
+original base core. ``base_env_action_chunk`` is its decoded command plan,
+``raw_residual_chunk`` (also available as ``residual_chunk``) is the normalized
+full-action residual, and ``adapted_raw_action_chunk`` is the corrected command
+plan. The record sets ``rl_in_raw_action_space`` to true and omits
+``adapted_core_chunk`` because no latent correction is applied.
+``prediction_wall_seconds`` includes
 prediction and action transfer to CPU, not network or robot execution time.
 
 Action-chunk records use ``schema_version: 2`` and retain existing fields. They

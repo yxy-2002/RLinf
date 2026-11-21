@@ -177,6 +177,7 @@ def get_residual_model(
         contract_version=contract_version,
         residual_application=residual_application,
         base_use_temporal_ensemble=base_use_temporal_ensemble,
+        rl_in_raw_action_space=cfg.get("rl_in_raw_action_space", False),
         actor_input=str(cfg.get("actor_input", "condition")),
         critic_observation_input=str(cfg.get("critic_observation_input", "condition")),
         entropy_scope=str(cfg.get("entropy_scope", "decoder_causal")),

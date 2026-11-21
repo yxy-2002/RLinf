@@ -24,6 +24,7 @@ rollout:
   model:
     action_dim: 12
     contract_version: 5
+    rl_in_raw_action_space: false
     actor_input: pre_fusion
     critic_observation_input: pre_fusion
     init_log_std: -2.5

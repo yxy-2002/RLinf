@@ -81,7 +81,7 @@ def _inverse_tanh(value: float) -> float:
 
 
 class LampResidualActor(nn.Module):
-    """Causally masked tanh-Gaussian actor over a full ``H x D_core`` chunk."""
+    """Causally masked tanh-Gaussian actor over a full residual-action chunk."""
 
     def __init__(
         self,
@@ -366,7 +366,7 @@ class LampResidualQEnsemble(nn.Module):
 
 
 class LampResidualSACPolicy(nn.Module, BasePolicy):
-    """Frozen LAMP DP plus a causal full-core actor and executed-action Qs."""
+    """Frozen LAMP DP with core or decoded-action residuals and physical Qs."""
 
     def __init__(
         self,
@@ -394,6 +394,7 @@ class LampResidualSACPolicy(nn.Module, BasePolicy):
         progressive_exploration_macro_steps: int = 30000,
         residual_application: str = "corrected_plan_crop",
         base_use_temporal_ensemble: bool = False,
+        rl_in_raw_action_space: bool = False,
     ) -> None:
         nn.Module.__init__(self)
         self._validate_contract_fields(
@@ -405,6 +406,9 @@ class LampResidualSACPolicy(nn.Module, BasePolicy):
             base_use_temporal_ensemble=base_use_temporal_ensemble,
         )
         self._validate_base_policy(base_policy)
+        if not isinstance(rl_in_raw_action_space, bool):
+            raise ValueError("rl_in_raw_action_space must be a boolean")
+        self.rl_in_raw_action_space = rl_in_raw_action_space
         if int(num_q_heads) < 2:
             raise ValueError("LAMP residual SAC needs at least two Q heads")
         if tuple(int(dim) for dim in actor_hidden_dims) != _V3_HIDDEN_DIMS:
@@ -439,7 +443,39 @@ class LampResidualSACPolicy(nn.Module, BasePolicy):
             )
         self.core_dim = int(base_policy.spec.core_action_dim)
         self.physical_action_dim = base_policy.spec.robot_spec.action_dim
+        self.residual_dim = (
+            self.physical_action_dim if self.rl_in_raw_action_space else self.core_dim
+        )
         self.arm_action_dim = base_policy.spec.robot_spec.arm_action_dim
+        if self.rl_in_raw_action_space:
+            if base_policy.spec.hand_prior_type == "mlp":
+                raw_mean = base_policy.core.core_action_mean
+                raw_std = base_policy.core.core_action_std
+                self.residual_normalization = "raw_mlp_core_v1"
+            else:
+                raw_mean = torch.cat(
+                    (
+                        base_policy.core.core_action_mean[: self.arm_action_dim],
+                        base_policy._stat("hand_action_mean"),
+                    )
+                )
+                raw_std = torch.cat(
+                    (
+                        base_policy.core.core_action_std[: self.arm_action_dim],
+                        base_policy._stat("hand_action_std"),
+                    )
+                )
+                self.residual_normalization = "raw_decoded_stats_v1"
+            self.register_buffer(
+                "raw_action_mean", raw_mean.detach().clone(), persistent=False
+            )
+            self.register_buffer(
+                "raw_action_std",
+                raw_std.detach().clone().clamp_min(1e-6),
+                persistent=False,
+            )
+            # Also distinguish v4/MLP checkpoints whose actor shapes are identical.
+            self.register_buffer("raw_action_space_version", torch.tensor(1))
         if self.contract_version == 4 and (
             base_policy.spec.robot_spec != dexjoco_robot_spec() or self.horizon != 16
         ):
@@ -477,15 +513,17 @@ class LampResidualSACPolicy(nn.Module, BasePolicy):
         )
         if self.wrist_residual_scale <= 0.0 or self.hand_residual_scale <= 0.0:
             raise ValueError("LAMP wrist/hand residual scales must be positive")
-        self.residual_scale_per_core = (
+        self.residual_scale_per_coordinate = (
             self.wrist_residual_scale,
         ) * self.arm_action_dim + (self.hand_residual_scale,) * (
-            self.core_dim - self.arm_action_dim
+            self.residual_dim - self.arm_action_dim
         )
+        # Retain the existing diagnostic interface for downstream callers.
+        self.residual_scale_per_core = self.residual_scale_per_coordinate
 
         causal_mask = self._build_causal_mask(
             base_policy.spec.hand_prior_type,
-            core_dim=self.core_dim,
+            core_dim=self.residual_dim,
             execution_horizon=self.execution_horizon,
             action_horizon=self.horizon,
         )
@@ -497,11 +535,11 @@ class LampResidualSACPolicy(nn.Module, BasePolicy):
         self.target_entropy = self.target_entropy_per_dim * self.causal_action_dim
         self.validate_target_entropy(target_entropy)
 
-        residual_scale_per_action = self.residual_scale_per_core * self.horizon
+        residual_scale_per_action = self.residual_scale_per_coordinate * self.horizon
         with torch.random.fork_rng(devices=[]):
             self.residual_actor = LampResidualActor(
                 self.actor_observation_dim,
-                self.horizon * self.core_dim,
+                self.horizon * self.residual_dim,
                 actor_hidden_dims,
                 residual_scale=residual_scale_per_action,
                 causal_mask=causal_mask.reshape(-1),
@@ -524,6 +562,12 @@ class LampResidualSACPolicy(nn.Module, BasePolicy):
                 "core_dim": self.core_dim,
                 "prior": base_policy.spec.hand_prior_type,
             }
+            if self.rl_in_raw_action_space:
+                payload.update(
+                    rl_in_raw_action_space=True,
+                    residual_dim=self.residual_dim,
+                    residual_normalization=self.residual_normalization,
+                )
             digest = hashlib.sha256(
                 json.dumps(payload, sort_keys=True).encode()
             ).digest()
@@ -545,6 +589,18 @@ class LampResidualSACPolicy(nn.Module, BasePolicy):
         unexpected_keys,
         error_msgs,
     ):
+        incoming_mode = state_dict.get(prefix + "raw_action_space_version")
+        if self.rl_in_raw_action_space:
+            if incoming_mode is None or not torch.equal(
+                incoming_mode.cpu(), self.raw_action_space_version.cpu()
+            ):
+                error_msgs.append(
+                    "LAMP checkpoint raw action space differs; start a new run"
+                )
+        elif incoming_mode is not None:
+            error_msgs.append(
+                "LAMP checkpoint raw action space differs; start a new run"
+            )
         if self.contract_version == 5:
             incoming = state_dict.get(prefix + "contract_digest")
             if incoming is None or not torch.equal(
@@ -972,7 +1028,7 @@ class LampResidualSACPolicy(nn.Module, BasePolicy):
     def _uniform_causal_residual(self, reference: torch.Tensor) -> torch.Tensor:
         unit = torch.empty_like(reference).uniform_(-1.0, 1.0)
         scale = self.residual_actor.residual_scale.reshape(
-            1, self.horizon, self.core_dim
+            1, self.horizon, self.residual_dim
         )
         return unit * scale * self.causal_mask.to(dtype=unit.dtype)
 
@@ -1003,7 +1059,7 @@ class LampResidualSACPolicy(nn.Module, BasePolicy):
                 None
                 if deterministic
                 else torch.randn(
-                    (features.shape[0], self.horizon * self.core_dim),
+                    (features.shape[0], self.horizon * self.residual_dim),
                     device=features.device,
                     dtype=features.dtype,
                 )
@@ -1014,7 +1070,7 @@ class LampResidualSACPolicy(nn.Module, BasePolicy):
         else:
             actor_output = self.residual_actor(features, deterministic=deterministic)
         flat_residual, log_prob, mean, log_std, pre_tanh = actor_output
-        residual = flat_residual.reshape(-1, self.horizon, self.core_dim)
+        residual = flat_residual.reshape(-1, self.horizon, self.residual_dim)
         coordinate_log_prob = self.residual_actor.coordinate_log_prob(
             mean, log_std, pre_tanh
         )
@@ -1023,7 +1079,7 @@ class LampResidualSACPolicy(nn.Module, BasePolicy):
         if residual_mode == "uniform":
             residual = self._uniform_causal_residual(residual)
             unit = residual / self.residual_actor.residual_scale.reshape(
-                1, self.horizon, self.core_dim
+                1, self.horizon, self.residual_dim
             )
             pre_tanh = torch.atanh(unit.clamp(-1.0 + 1e-6, 1.0 - 1e-6)).flatten(
                 start_dim=1
@@ -1057,18 +1113,41 @@ class LampResidualSACPolicy(nn.Module, BasePolicy):
         context["lamp_actor_log_prob_full"] = full_log_prob.detach()
         context["lamp_actor_causal_mask"] = self.causal_mask.detach()
 
-        corrected_core = self._correct_core_quaternion(
-            context["base_core"] + residual,
-            context["base_core"],
-        )
-        context["lamp_adapted_core"] = corrected_core.detach()
-        physical_full = self.base_policy.decode_core_action(
-            corrected_core,
-            decoder_history=context.get("decoder_history"),
-            decoder_history_mask=context.get("decoder_history_mask"),
-            vq_straight_through=torch.is_grad_enabled(),
-        )
-        if self.base_policy.spec.hand_prior_type == "vq_codebook":
+        if self.rl_in_raw_action_space:
+            with torch.no_grad():
+                base_physical = self.base_policy.decode_core_action(
+                    context["base_core"],
+                    decoder_history=context.get("decoder_history"),
+                    decoder_history_mask=context.get("decoder_history_mask"),
+                ).detach()
+            physical_full = base_physical + residual * self.raw_action_std
+            offset = self.base_policy.spec.robot_spec.quaternion_offset
+            if offset is not None:
+                physical_full = canonicalize_single_arm_core_quaternion(
+                    physical_full,
+                    base_physical,
+                    torch.zeros_like(self.raw_action_mean),
+                    torch.ones_like(self.raw_action_std),
+                    quaternion_offset=offset,
+                )
+            context["lamp_base_physical_action"] = base_physical
+            context["lamp_adapted_raw_action"] = physical_full.detach()
+        else:
+            corrected_core = self._correct_core_quaternion(
+                context["base_core"] + residual,
+                context["base_core"],
+            )
+            context["lamp_adapted_core"] = corrected_core.detach()
+            physical_full = self.base_policy.decode_core_action(
+                corrected_core,
+                decoder_history=context.get("decoder_history"),
+                decoder_history_mask=context.get("decoder_history_mask"),
+                vq_straight_through=torch.is_grad_enabled(),
+            )
+        if (
+            not self.rl_in_raw_action_space
+            and self.base_policy.spec.hand_prior_type == "vq_codebook"
+        ):
             core = self.base_policy.core
             coordinate = (
                 corrected_core[..., self.arm_action_dim]
@@ -1097,7 +1176,7 @@ class LampResidualSACPolicy(nn.Module, BasePolicy):
                     (indices == index).float().mean().detach()
                 )
         expected = (
-            corrected_core.shape[0],
+            features.shape[0],
             self.horizon,
             self.physical_action_dim,
         )
@@ -1355,7 +1434,7 @@ class LampResidualSACPolicy(nn.Module, BasePolicy):
         scale = self.residual_actor.residual_scale
         mask = self.residual_actor.causal_mask.to(dtype=mean.dtype)
         residual_mean = (torch.tanh(mean) * scale * mask).reshape(
-            -1, self.horizon, self.core_dim
+            -1, self.horizon, self.residual_dim
         )
         if enabled is None:
             enabled = torch.ones(batch, dtype=torch.bool, device=execution.device)
@@ -1366,23 +1445,35 @@ class LampResidualSACPolicy(nn.Module, BasePolicy):
             debug_outputs = {
                 "base_core_chunk": context["base_core"],
                 "residual_chunk": _residual,
-                "adapted_core_chunk": context["lamp_adapted_core"],
                 "planned_env_action_chunk": _full_plan,
                 "sent_env_action_chunk": execution,
                 "residual_mean": residual_mean,
-                "residual_log_std": log_std.reshape(-1, self.horizon, self.core_dim),
-                "residual_scale": scale.reshape(1, self.horizon, self.core_dim).expand(
-                    batch, -1, -1
+                "residual_log_std": log_std.reshape(
+                    -1, self.horizon, self.residual_dim
                 ),
+                "residual_scale": scale.reshape(
+                    1, self.horizon, self.residual_dim
+                ).expand(batch, -1, -1),
                 "residual_causal_mask": self.causal_mask.expand(batch, -1, -1),
             }
+            if self.rl_in_raw_action_space:
+                debug_outputs.update(
+                    base_env_action_chunk=context["lamp_base_physical_action"],
+                    raw_residual_chunk=_residual,
+                    adapted_raw_action_chunk=context["lamp_adapted_raw_action"],
+                    rl_in_raw_action_space=torch.ones(
+                        batch, dtype=torch.bool, device=execution.device
+                    ),
+                )
+            else:
+                debug_outputs["adapted_core_chunk"] = context["lamp_adapted_core"]
         return execution, {
             "debug_outputs": debug_outputs,
             "prev_logprobs": previous_logprobs,
             "prev_values": previous_values,
             "forward_inputs": forward_inputs,
             "residual_mean": residual_mean,
-            "residual_log_std": log_std.reshape(-1, self.horizon, self.core_dim),
+            "residual_log_std": log_std.reshape(-1, self.horizon, self.residual_dim),
             "residual_causal_mask": self.causal_mask,
             "progressive_residual_enabled": enabled,
             "progressive_enable_probability": execution.new_tensor(enable_probability),
@@ -1434,7 +1525,9 @@ class LampResidualSACPolicy(nn.Module, BasePolicy):
                     noise = (
                         None
                         if deterministic
-                        else reference.new_zeros((batch, self.horizon * self.core_dim))
+                        else reference.new_zeros(
+                            (batch, self.horizon * self.residual_dim)
+                        )
                     )
                     self._compiled_residual_actor(
                         features, deterministic=deterministic, noise=noise
