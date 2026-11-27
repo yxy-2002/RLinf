@@ -27,6 +27,8 @@ from .franka.tasks.dual_franka_tcp_env import (
 )
 from .gim_arm import GimArmEnv, GimArmRobotConfig, GimArmRobotState
 from .gim_arm import tasks as gim_arm_tasks
+from .r1 import R1DexConfig, R1DexEnv
+from .r1 import tasks as r1_tasks
 from .realworld_env import RealWorldEnv
 from .xsquare import Turtle2Env, Turtle2RobotConfig, Turtle2RobotState
 from .xsquare import tasks as xsquare_tasks
@@ -52,6 +54,9 @@ __all__ = [
     "GimArmRobotConfig",
     "GimArmRobotState",
     "gim_arm_tasks",
+    "R1DexConfig",
+    "R1DexEnv",
+    "r1_tasks",
     "Turtle2Env",
     "Turtle2RobotConfig",
     "Turtle2RobotState",

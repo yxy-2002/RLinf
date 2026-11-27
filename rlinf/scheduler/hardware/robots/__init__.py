@@ -17,6 +17,7 @@ from .dosw1 import DOSW1HWConfig, DOSW1HWInfo
 from .dual_franka import DualFrankaConfig, DualFrankaHWInfo
 from .franka import FrankaConfig, FrankaHWInfo
 from .gim_arm import GimArmConfig, GimArmHWInfo
+from .r1 import R1Config, R1HWInfo
 from .xsquare import Turtle2Config, Turtle2HWInfo
 
 __all__ = [
@@ -29,6 +30,8 @@ __all__ = [
     "FrankaHWInfo",
     "GimArmConfig",
     "GimArmHWInfo",
+    "R1Config",
+    "R1HWInfo",
     "Turtle2Config",
     "Turtle2HWInfo",
 ]

@@ -1,0 +1,64 @@
+# @package _global_
+# R1 left arm + left Ruiyan hand on r1-nuc. Start r1_rlinf_bridge in the
+# synrobot container first (mode 6, F2 arm and F1 hand enabled).
+cluster:
+  num_nodes: 1
+  component_placement:
+    env:
+      node_group: r1
+      placement: 0
+  node_groups:
+  - label: r1
+    node_ranks: 0
+    hardware:
+      type: R1
+      configs:
+      - bridge_host: 127.0.0.1
+        cmd_port: 5590
+        state_port: 5591
+        image_port: 5592
+        camera_serials:
+        - hand_left
+        - head
+        node_rank: 0
+env:
+  group_name: EnvGroup
+  eval:
+    ignore_terminations: false
+    auto_reset: false
+    no_gripper: false
+    use_spacemouse: true
+    max_episode_steps: 10000
+    retargeting:
+      type: channel_linear
+    glove_config:
+      type: psiglove_2
+      # ADC endpoints measured for this glove (2026-11-25). Before collecting:
+      # deactivate synglove_left_node and run toolkits/r1/link_glove.sh in the
+      # rlinf container (creates /dev/synglove_left from the USB serial).
+      pipeline_config: /workspace/RLinf/third_party/rlinf-dexhand/configs/psiglove_2_ruiyan_left_r1.yaml
+      frequency: 60
+      intervention_mode: relative
+      release_behavior: hold
+    override_cfg:
+      enable_camera_player: false
+      camera_serials:
+      - hand_left
+      - head
+      camera_names:
+        hand_left: wrist_1
+        head: global
+      end_effector_type: ruiyan_hand
+      end_effector_config:
+        side: left
+      hand_target_state: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+      hand_reset_state: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0] # 0 = open
+      hand_action_scale: 1.0
+      success_hold_steps: 1
+    data_collection:
+      enabled: true
+      save_dir: ${runner.logger.log_path}/collected_data
+      export_format: pickle
+      only_success: true
+      robot_type: r1
+      fps: 10

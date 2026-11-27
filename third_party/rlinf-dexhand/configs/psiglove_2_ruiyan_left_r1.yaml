@@ -1,0 +1,27 @@
+# R1 left glove: same channel selection and linear clipping as
+# psiglove_2_ruiyan_left.yaml, ADC endpoints re-measured for this glove.
+# The rlinf container only has the boot-time /dev snapshot; run
+# toolkits/r1/link_glove.sh first: it finds the glove by USB serial
+# (336F345A3333, PID 5739) in sysfs and creates /dev/synglove_left. Use
+# /dev/serial/by-id/usb-PsiBot_SynGlove_336F345A3333-if00 once /dev is mounted.
+schema_version: 1
+glove:
+  type: psiglove_2
+  side: left
+  port: /dev/synglove_left
+  baudrate: 115200
+retargeting:
+  type: channel_linear
+  mapping_file: calibrations/psiglove_2_ruiyan_left_r1_mapping.yaml
+  calibration_file: calibrations/psiglove_2_ruiyan_left_linear.yaml
+  source_channels:
+    thumb_rotation: thumb_rotate
+    thumb_bend: thumb_tip
+    index: index_back
+    middle: middle_back
+    ring: ring_back
+    pinky: pinky_back
+  inverted_outputs: []
+hand:
+  type: ruiyanhand
+  side: left

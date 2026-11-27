@@ -23,6 +23,7 @@ from .hardware import (
     FrankaHWInfo,
     GimArmHWInfo,
     HardwareInfo,
+    R1HWInfo,
     Turtle2HWInfo,
 )
 from .manager import WorkerInfo
@@ -57,6 +58,7 @@ __all__ = [
     "DualFrankaHWInfo",
     "FrankaHWInfo",
     "GimArmHWInfo",
+    "R1HWInfo",
     "Turtle2HWInfo",
     "CollectiveGroupOptions",
     "Cluster",
